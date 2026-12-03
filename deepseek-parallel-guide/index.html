@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DeepSeek 动态演示操作手册</title><style>body{margin:0;background:#eef3f7;color:#203246;font:16px/1.85 "Microsoft YaHei",sans-serif}main{max-width:980px;margin:30px auto;background:white;padding:45px 55px;border-radius:14px}h1{font-size:32px;line-height:1.4}h2{margin-top:38px;border-bottom:2px solid #deebf4;padding-bottom:8px;color:#155b91}h3{margin-top:24px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #d5e0e8;padding:10px;text-align:left;vertical-align:top}th{background:#edf5fa}a{color:#146ca5}code{background:#eef3f7;padding:2px 5px;overflow-wrap:anywhere}.note,blockquote{padding:14px 20px;background:#eff7fa;border-left:4px solid #168b99;margin:20px 0}.meta{color:#657889}li{margin:9px 0}nav{padding:16px;background:#f5f8fa}button{padding:9px 16px;cursor:pointer} @media(max-width:700px){main{padding:20px;margin:0}table{font-size:12px}td,th{padding:5px}}@media print{body{background:white;font-size:11pt}main{padding:0;margin:0;max-width:none}button{display:none}h2,h3{break-after:avoid}tr,blockquote{break-inside:avoid}a{color:inherit}}</style><main><p class="meta">DeepSeek 并行学习资料 · 2026-12-01 · 配套当前离线演示版本</p><h1>DeepSeek 动态演示操作手册</h1><button onclick="window.print()">打印 / 保存为 PDF</button>
+<p>适合第一次打开演示页面的人。建议先用“下一步”看懂每个阶段，再自动播放。整个演示不需要模型、昇腾卡或联网。</p>
+<nav><a href="../deepseek-parallel-lab/index.html">打开动态演示</a> · <a href="../deepseek-parallel-strategies/index.html">打开概念学习笔记</a></nav>
+<h2>1. 打开与准备</h2>
+<ol><li>点击本页“打开动态演示”链接，即可在线使用；也可以下载仓库后，用 Edge 或 Chrome 打开对应目录的 index.html。</li><li>把窗口最大化；按 Ctrl+0 恢复浏览器默认缩放。顶部导航可跳转到“动态切分”和“A2/A3/A5 场景”。</li><li>先点“动态切分”。找到“DP 分请求 / TP 分矩阵 / PCP 分序列”三个按钮，这里控制上方的数据流动画。</li><li>第一次学习把“速度”选为“慢速”；真正讲解时优先用“下一步”，留时间看图下方的说明和公式。</li></ol>
+<div class="note">页面有两套独立演示：上面的“播放流程”展示数据怎么切；下面的“播放组通信”展示哪些逻辑设备属于同一通信组。上面的并行度不会自动修改下面的设备布局。</div>
+<h2>2. 按钮和颜色怎么读</h2>
+<table><tr><th>控件</th><th>操作及效果</th></tr><tr><td>DP / TP / PCP</td><td>切换讲解主题，并回到该主题第一阶段。</td></tr><tr><td>并行度 2 / 4</td><td>改变上方动画的分片数量，同时重置进度。不是选择实际机器数量。</td></tr><tr><td>播放流程 / 暂停</td><td>自动逐步播放；播放中可暂停。到最后阶段会自动停下，不是视频循环播放。结束后再点播放会从头开始。</td></tr><tr><td>下一步</td><td>停止自动播放并前进一个阶段。适合自己阅读和给别人讲解。</td></tr><tr><td>重置</td><td>停下并回到当前主题起点。想完整重看时先重置。</td></tr><tr><td>速度</td><td>慢速约 1.6 秒/阶段，正常约 0.9 秒，快速约 0.45 秒。仅控制演示节奏，不表示实机耗时。</td></tr><tr><td>PCP 分块</td><td>仅 PCP 模式显示。切换“首尾配对”和“连续分块（对照）”，用于比较负载。</td></tr><tr><td>设备颜色</td><td>下方设备图：蓝色为选中设备，绿色为同组成员，橙色脉冲为通信示意。上方主要通过编号与分片颜色追踪数据。</td></tr></table>
+<h2>3. 第一遍：用 2 分钟讲 DP</h2>
+<p><b>准备：</b>点“DP 分请求”→ 并行度选 4 → 点“重置”。随后每讲完一段点一次“下一步”。</p>
+<table><tr><th>阶段</th><th>看哪里</th><th>可以照着说</th></tr><tr><td>请求进入</td><td>R0～R7 共 8 个请求</td><td>“这些是不同用户或不同任务的请求，先进入调度器。”</td></tr><tr><td>分配请求</td><td>每个 rank 分到两个请求</td><td>“DP 按请求分工。rank0 处理 R0、R4；rank1 处理 R1、R5，以此类推。”</td></tr><tr><td>独立计算</td><td>各组都有完整 W 的示意</td><td>“这个纯 DP 示例里，每组有同一模型的副本，分别处理自己的请求。”</td></tr><tr><td>返回结果</td><td>不同请求各自返回</td><td>“这里没有把同一个请求的矩阵结果跨 DP 副本求和。DP 主要增加服务并发能力。”</td></tr></table>
+<p><b>检查理解：</b>R0 有没有被分给四张图里的设备共同计算？没有，在这个纯 DP 示例中它属于一个副本。完整大模型的一个副本也可以由多张卡通过 TP 等方式共同承载。</p>
+<h2>4. 第二遍：用 3 分钟讲 TP</h2>
+<p><b>准备：</b>点“TP 分矩阵”→ 并行度选 4 → 重置。依次查看四个阶段。</p>
+<ol><li><b>输入复制：</b>说“同一个输入 X 送到多个 rank，大家协作完成同一段计算”。</li><li><b>列并行：</b>看 W1 的分片。说“沿输出特征方向切 W1，各设备算出不同的中间特征 Aᵢ”。</li><li><b>行并行：</b>看 W2 分片和局部结果 Zᵢ。说“中间特征继续留在本地，与匹配的 W2 分片相乘；这些结果只是部分贡献”。</li><li><b>归约输出：</b>说“将局部贡献相加，得到完整输出 Y。这个示例的关键是求和，不是把 Zᵢ 简单拼起来”。</li></ol>
+<blockquote>讲解句：“DP 是不同请求各算各的；TP 是一个算子由多人合作。TP 减少部分权重的单设备占用，但引入了通信。”</blockquote>
+<p>这是简化的两层线性计算示例，不是 DeepSeek 全部 MLA、MoE 算子的逐步执行记录。不要把动画里的每次通信都理解成所有模型固定采用的通信方式。</p>
+<h2>5. 第三遍：用 5 分钟讲 PCP</h2>
+<p><b>准备：</b>点“PCP 分序列”→ 并行度 4 → PCP 分块选“首尾配对”→ 重置。</p>
+<ol><li><b>输入序列：</b>找到 token 0～15。说“这是一条长请求的 16 个位置，不是 16 个用户”。</li><li><b>分配 Q / token：</b>观察 rank0 分到 0、1、14、15。说“把早期和晚期位置配在一起，让计算量更接近”。</li><li><b>交换当前层 KV：</b>说“本地 Q 仍需要其他分片上的历史信息，所以这里通过聚合获得当前层 KV”。这是本动画采用的示意路径。</li><li><b>局部因果注意力：</b>查看负载条。说“位置 q 只能看 0 到 q；位置越靠后，要处理的有效 QK 配对越多”。</li><li><b>缓存分片 / 输出：</b>查看最终 KV 位置。说“持久缓存布局可以不同于计算时 Q 的布局；示例最终按位置交错保存”。</li></ol>
+<h3>必须做的一次对照实验</h3>
+<ol><li>将分块改为“连续分块（对照）”，重置后点到“局部因果注意力”。</li><li>四组位置分别为 0～3、4～7、8～11、12～15。对比负载 10、26、42、58。</li><li>切回“首尾配对”，再次走到相同阶段。负载变为 34、34、34、34。</li><li>说“这证明本例的有效 QK 配对数更均衡；并不证明真实运行速度提高 5.8 倍”。</li></ol>
+<p><b>注意：</b>最终缓存 rank0 持有 0、4、8、12，与计算时的 0、1、14、15 不同，这不是画错，是两种布局。具体部署布局由框架决定。</p>
+<h2>6. A2 / A3 / A5 设备图，照这三组操作</h2>
+<p>滚动到“A2 / A3 / A5：把逻辑分片放到设备上”。每次加载场景后，主动选择通信组并点击 NPU 0，保证和下表一致。硬件标签表示教学场景，不是实机推荐参数。</p>
+<table><tr><th>场景与操作</th><th>应该看到</th><th>讲解重点</th></tr><tr><td>加载 A2 示意 → 选 TP → 点 NPU 0 → 播放组通信</td><td>DP2 / TP8 / PCP1，16 ranks，2 个示意节点；TP 组 0～7</td><td>同一请求组内部沿 TP 切权重；这个布局的 TP 组在节点内。</td></tr><tr><td>A2 → 改选 DP → 点 NPU 0</td><td>组成员 [0,8]；通信按钮变灰</td><td>这是不同请求副本的相同坐标映射，纯 DP 推理无需在此求和。</td></tr><tr><td>加载 A3 示意 → 选 PCP → 点 NPU 0 → 播放组通信</td><td>DP1 / TP8 / PCP2，16 ranks；组成员 [0,8]，跨两个节点</td><td>固定 TP 坐标，沿序列分片方向连接。</td></tr><tr><td>加载 A5 示意 → 选 PCP → 点 NPU 0 → 播放组通信</td><td>DP2 / TP4 / PCP4，32 ranks；组成员 [0,4,8,12]</td><td>同一请求组里四个 PCP 分片，在当前布局跨两个节点。</td></tr><tr><td>A5 → 选 TP，再选 DP；每次点 NPU 0</td><td>TP：[0,1,2,3]；DP：[0,16]</td><td>同一个设备会属于不同维度的组；换组相当于换一个观察方向。</td></tr></table>
+<p>“播放组通信”会自动播放两轮后停止；可再次点击重播，或播放中点“停止通信”。改变设备、通信组或参数会停止正在播放的组通信。</p>
+<p>“每节点逻辑设备”改为 4、8、16，只改变示意节点边界。它不会将电脑变成昇腾服务器，也不能证明跨节点带宽、HCCS、RoCE 或具体互联域的性能。</p>
+<h2>7. 一份可以照读的 12 分钟讲解顺序</h2>
+<table><tr><th>时间</th><th>内容</th></tr><tr><td>0～1 分钟</td><td>说明本页是教学动画；DP 分请求，TP 分矩阵，PCP 分长序列。</td></tr><tr><td>1～3 分钟</td><td>DP 用下一步讲完四阶段，指出每个请求所属组。</td></tr><tr><td>3～6 分钟</td><td>TP 讲输入复制、两次局部计算、最后求和。</td></tr><tr><td>6～10 分钟</td><td>PCP 完整走一遍，并比较连续分块和首尾配对。</td></tr><tr><td>10～12 分钟</td><td>加载 A3 看 [0,8]，加载 A5 看 [0,4,8,12]，说明逻辑分组和硬件拓扑的区别。</td></tr></table>
+<h2>8. 常见问题与处理</h2>
+<table><tr><th>现象</th><th>怎么处理</th></tr><tr><td>点播放，一下就不动了</td><td>流程只有 4～5 个阶段，结束会停。点重置，速度改慢速，再播放；学习时直接用下一步。</td></tr><tr><td>箭头/圆点太快，看不清</td><td>移动只是短暂示意。暂停后看阶段标题、分片编号、图下说明；不要只盯着移动的圆点。</td></tr><tr><td>播放组通信是灰的</td><td>检查是否选了 DP，或所选并行度为 1。改为 A3 → PCP → NPU 0 即可看到多 rank 通信。</td></tr><tr><td>没有“PCP 分块”选项</td><td>先点 PCP 分序列；这个选项不在 DP 或 TP 模式下显示。</td></tr><tr><td>改了上面的并行度，下面设备没变</td><td>两套控件独立。下方需要自己加载硬件示意或修改 DP / TP / PCP。</td></tr><tr><td>看到 HTML 代码，没看到页面</td><td>在资源管理器中右键 HTML 文件 → 打开方式 → Edge/Chrome。不要用记事本作为阅读器。</td></tr><tr><td>页面空白或点按钮没反应</td><td>确保打开原始 .html 文件而非聊天或邮件的静态预览；刷新一次。使用允许 JavaScript 的现代浏览器。</td></tr><tr><td>怎样保存或发给同事</td><td>分享浏览器地址即可在线阅读；下载仓库离线使用时，请保留目录结构。手册/笔记按 Ctrl+P 选择“另存为 PDF”；PDF 不保留动画。</td></tr></table>
+<p class="meta">本手册根据当前 HTML 控件与实现编写。这里不提供实机部署命令，不将教学配置作为模型装载或软件兼容性的证明。</p>
+<p style="padding:20px"><a href="../">返回教程首页</a></p></main></html>

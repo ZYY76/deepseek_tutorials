@@ -1,0 +1,61 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DeepSeek DP / TP / PCP 学习笔记</title><style>body{margin:0;background:#eef3f7;color:#203246;font:16px/1.85 "Microsoft YaHei",sans-serif}main{max-width:980px;margin:30px auto;background:white;padding:45px 55px;border-radius:14px}h1{font-size:32px;line-height:1.4}h2{margin-top:38px;border-bottom:2px solid #deebf4;padding-bottom:8px;color:#155b91}h3{margin-top:24px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #d5e0e8;padding:10px;text-align:left;vertical-align:top}th{background:#edf5fa}a{color:#146ca5}code{background:#eef3f7;padding:2px 5px;overflow-wrap:anywhere}.note,blockquote{padding:14px 20px;background:#eff7fa;border-left:4px solid #168b99;margin:20px 0}.meta{color:#657889}li{margin:9px 0}nav{padding:16px;background:#f5f8fa}button{padding:9px 16px;cursor:pointer} @media(max-width:700px){main{padding:20px;margin:0}table{font-size:12px}td,th{padding:5px}}@media print{body{background:white;font-size:11pt}main{padding:0;margin:0;max-width:none}button{display:none}h2,h3{break-after:avoid}tr,blockquote{break-inside:avoid}a{color:inherit}}</style><main><p class="meta">DeepSeek 并行学习资料 · 2026-12-01 · 配套当前离线演示版本</p><h1>DeepSeek DP / TP / PCP 学习笔记</h1><button onclick="window.print()">打印 / 保存为 PDF</button>
+<p><b>建议学习，而且先掌握三个问题就能开始演示：</b>切的是什么？每个设备算什么？设备之间为什么通信？不需要先读完论文。</p>
+<nav><a href="../deepseek-parallel-guide/index.html">操作手册</a> · <a href="../deepseek-parallel-lab/index.html">动态演示</a></nav>
+<div class="note">范围：围绕现有演示的 DeepSeek-V3 / 原始 R1 类 MLA + MoE 推理背景展开；不自动适用于 R1-Distill 或所有后续 DeepSeek 架构。PCP 在这里指 Prefill Context Parallel。示例数学和设备编号为教学构造。</div>
+<h2>1. 先搞懂输入、计算和设备</h2>
+<table><tr><th>词语</th><th>理解方式</th></tr><tr><td>请求 request</td><td>一次模型调用，例如“总结这篇文章”。不同请求可以包含不同长度的提示词。</td></tr><tr><td>token</td><td>分词器产生的单位，不固定等于一个汉字或一个英文单词。动画中的 0～15 是位置编号。</td></tr><tr><td>序列长度 S</td><td>一个请求含多少 token。长文章使 S 增大。</td></tr><tr><td>批量 B</td><td>一起处理的请求数量。教学中可想象 X 的形状是 [B,S,H]；实际框架可能把变长请求打包。</td></tr><tr><td>隐藏维 H</td><td>每个 token 的向量宽度，即用多少个数表示它。不是请求数或 token 数。</td></tr><tr><td>权重 W</td><td>模型训练后学到的参数，推理时用来变换输入。</td></tr><tr><td>激活</td><td>计算过程中产生的中间向量；它随输入变化，与模型权重不同。</td></tr><tr><td>rank</td><td>分布式计算中的进程编号。本页 NPU 方格表示逻辑 rank；与物理卡、芯片或模组的对应关系依设备枚举而定。</td></tr><tr><td>通信组</td><td>按某种并行规则一起交换数据的一组 rank。一张设备可以参与不同维度的组。</td></tr></table>
+<h2>2. Prefill、Decode 与 KV cache</h2>
+<p><b>Prefill（提示词预处理）：</b>模型处理已知的提示词 token，建立各层所需的缓存，并得到生成所需的输出。提示词内多个位置可以一起计算，但因果注意力限制每个位置只能读取自己及之前的位置。</p>
+<p><b>Decode（逐步生成）：</b>普通自回归生成通常每个请求每步产生一个新 token，再用它继续下一步。它会读取已有历史缓存。推测解码等方法会改变一次处理的候选数量，因此“一次永远只算一个 token”不是通用规则。</p>
+<p><b>KV cache：</b>缓存历史位置的注意力相关状态，避免每个生成步骤重新计算全部历史。上下文越长、并发越高，缓存一般越大。缓存解决重复计算问题，但不是让新 token 不再读取历史。</p>
+<blockquote>例子：把一篇长文章交给模型时，先读文章的阶段对应 prefill；随后输出总结的阶段对应 decode。PCP 主要讨论前一阶段如何协作处理长上下文。</blockquote>
+<h2>3. DP：Data Parallel，按请求分工</h2>
+<p>在纯推理 DP 的简化模型中，各副本使用相同模型参数，分别处理不同请求。DP4 可以理解为四个服务小组；一个小组可能是一张设备，也可能是内部采用 TP 的多设备组合。</p>
+<p>动画将 R0～R7 按编号轮流分到四组：组0得 R0/R4，组1得 R1/R5，组2得 R2/R6，组3得 R3/R7。这只是直观调度示例，生产系统也会考虑队列长度、缓存命中和请求长度。</p>
+<p><b>收益：</b>在负载充足、调度合理时提升总吞吐、降低排队。<b>代价：</b>独立副本需要重复存放参数，耗用更多设备资源。<b>边界：</b>把 DP 从1变4，不能据此断言一个请求的计算时间变成四分之一。</p>
+<p>训练 DP 还需要同步梯度，以保持副本参数一致；纯推理没有反向传播，不能把训练的梯度 AllReduce 画成每次推理都必需的操作。MoE 服务若联合使用 EP，专家通信仍可能跨越相关 rank；“纯 DP 无激活归约”不等于整个 DeepSeek 服务无通信。参见 <a href="https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/">vLLM DP 部署说明</a>。</p>
+<h2>4. TP：Tensor Parallel，拆开同一个算子</h2>
+<p>TP 把张量和计算沿特征维等方向切开，让多个设备共同完成一个算子。它与 DP 的关键差别在于：这些设备正在协作处理同一份输入，而不是独立处理不同请求。</p>
+<h3>4.1 一个无需高等数学的乘法例子</h3>
+<p>设输入 <code>X=[2,3]</code>，权重两行分别为 <code>[1,4]</code>、<code>[5,6]</code>，则输出为 <code>[2×1+3×5, 2×4+3×6]=[17,26]</code>。</p>
+<table><tr><th>切法</th><th>设备0</th><th>设备1</th><th>如何得到输出</th></tr><tr><td>按列切 W</td><td>持有列 [1,5]，得到 17</td><td>持有列 [4,6]，得到 26</td><td>两个输出特征合起来为 [17,26]；下游也可直接保留分片。</td></tr><tr><td>按行切 W，同时切 X</td><td>用 X₀=2 乘 [1,4]，得到 [2,8]</td><td>用 X₁=3 乘 [5,6]，得到 [15,18]</td><td>逐元素相加：[2,8]+[15,18]=[17,26]。</td></tr></table>
+<p>这里“行”“列”按数学表达 XW 的矩阵方向定义；框架在内存中转置存储权重时，参数维度名字可能不同。</p>
+<h3>4.2 动画为什么先列并行、再行并行</h3>
+<p>简化两层结构：<code>A=φ(XW₁)</code>，<code>Y=AW₂</code>。将 W₁ 按输出特征切成 W₁ᵢ，各设备得到 <code>Aᵢ=φ(XW₁ᵢ)</code>。将 W₂ 沿相匹配的输入特征切成 W₂ᵢ，各设备得到 <code>Zᵢ=AᵢW₂ᵢ</code>，最后 <code>Y=ΣZᵢ</code>。这样中间 A 无需为了第二层先完整拼接。</p>
+<p>上述推导假定 φ 可逐元素独立计算，并省略偏置等细节。真实门控 MLP、MLA、专家层有自己的张量布局。TP 原理可参考 <a href="https://arxiv.org/abs/1909.08053">Megatron-LM 原始论文</a>。</p>
+<p><b>收益：</b>分摊可切分权重和部分计算，帮助模型装入设备。<b>代价：</b>频繁通信，TP 太大时通信开销可能抵消计算收益。并非所有状态都会按 TP 数等比例缩小。</p>
+<h2>5. PCP：Prefill Context Parallel，拆同一条长序列</h2>
+<p>PCP 将 prefill 的上下文位置分给多个 rank。每个 rank 负责部分 token 的计算，但注意力存在跨位置依赖，所以“分配给我哪些 Q”与“我需要读取哪些 KV”是两个问题。</p>
+<h3>5.1 Q、K、V 是什么</h3>
+<p>可以把 Q 看成当前位置提出的查询，K 是各位置用来匹配查询的特征，V 是匹配后要汇总的信息。这是帮助理解的比喻，实际都是数值向量。普通注意力写作 <code>softmax(QKᵀ/√d + mask)V</code>。</p>
+<p>例如位置3的 Q 可以读取位置0、1、2、3的信息；它不能读取尚未出现的位置4。即使位置0和位置3分给了不同设备，这个依赖也必须保留。这就是 PCP 需要跨设备信息交换的原因。</p>
+<h3>5.2 为什么连续平均分 token 仍可能不均衡</h3>
+<p>在本例的稠密因果注意力中，位置 q 有 q+1 个有效 QK 配对。16 个位置总计 <code>1+2+…+16=136</code>。把 16 个位置等分成4份，每份虽然都是4个 token，计算工作量代理指标却不同：</p>
+<table><tr><th>rank</th><th>连续分块</th><th>有效配对数</th><th>首尾配对</th><th>有效配对数</th></tr><tr><td>0</td><td>0,1,2,3</td><td>10</td><td>0,1,14,15</td><td>34</td></tr><tr><td>1</td><td>4,5,6,7</td><td>26</td><td>2,3,12,13</td><td>34</td></tr><tr><td>2</td><td>8,9,10,11</td><td>42</td><td>4,5,10,11</td><td>34</td></tr><tr><td>3</td><td>12,13,14,15</td><td>58</td><td>6,7,8,9</td><td>34</td></tr></table>
+<p>这些数字由 token 位置直接求和得到，并非设备实测。连续分块最大/最小为5.8，只表示这个指标的不均衡程度；真实耗时还受内核分块、通信、掩码实现和重叠调度影响。</p>
+<h3>5.3 计算分片、临时交换、持久缓存必须分开看</h3>
+<ol><li><b>计算分片：</b>谁计算哪些 Q / token？本页首尾配对给 rank0 的是 0、1、14、15。</li><li><b>临时交换：</b>计算时需要哪些远端 KV？本动画用当前层 KV AllGather 的简化路径，不能理解成缓存峰值始终只有原来的四分之一。</li><li><b>持久缓存：</b>后续怎样保存历史状态？本页最终按 token 编号模4交错存放，rank0 得到 0、4、8、12。</li></ol>
+<p>PCP 的实际交换方式、padding、chunked prefill 路径及缓存布局与版本有关。本页借鉴的首尾分配和 CP 缓存概念见 <a href="https://docs.vllm.ai/projects/ascend/en/v0.13.0/developer_guide/feature_guide/context_parallel.html">vLLM-Ascend CP 开发说明</a>；页面展示的是选定教学路径，不是所有实现的共同执行轨迹。</p>
+<h2>6. 三种切分放在一起看</h2>
+<table><tr><th>问题</th><th>DP</th><th>TP</th><th>PCP</th></tr><tr><td>主要切什么</td><td>请求 / 数据批</td><td>权重与算子的张量维</td><td>prefill 上下文位置</td></tr><tr><td>是否协作同一请求</td><td>不同副本通常处理不同请求</td><td>是</td><td>是</td></tr><tr><td>典型目标</td><td>提高总服务吞吐</td><td>分担模型权重和计算</td><td>分担长上下文计算及相关状态</td></tr><tr><td>典型代价</td><td>副本资源、调度</td><td>算子间集合通信</td><td>跨位置注意力信息交换</td></tr><tr><td>不应推断</td><td>单请求必然加速 D 倍</td><td>所有内存都除以 T</td><td>所有内存和耗时都除以 P</td></tr></table>
+<h2>7. 映射到 A2 / A3 / A5：学会读 d、p、t</h2>
+<p>在本教学图中，用 <code>d</code> 表示 DP 坐标，<code>p</code> 表示 PCP 坐标，<code>t</code> 表示 TP 坐标。编号规则为 <code>rank=(d×P+p)×T+t</code>，t 变化最快。固定另外两个坐标、只改变一个坐标，就能找到对应并行组。</p>
+<table><tr><th>组</th><th>固定坐标</th><th>改变坐标</th><th>A5 示例中 rank0 的组</th></tr><tr><td>TP</td><td>d、p</td><td>t</td><td>[0,1,2,3]</td></tr><tr><td>PCP</td><td>d、t</td><td>p</td><td>[0,4,8,12]</td></tr><tr><td>DP 映射</td><td>p、t</td><td>d</td><td>[0,16]</td></tr></table>
+<p>A5 教学参数是 D=2、P=4、T=4。例如 rank12 的坐标是 d0、p3、t0；rank16 是 d1、p0、t0。按每节点8个逻辑 rank 画边界时，rank0和rank4同节点，rank8和rank12在下一节点。</p>
+<table><tr><th>标签</th><th>教学配置</th><th>用于理解</th></tr><tr><td>A2</td><td>DP2 / TP8 / PCP1，16 ranks</td><td>副本与节点内 TP</td></tr><tr><td>A3</td><td>DP1 / TP8 / PCP2，16 ranks</td><td>相同 TP 坐标跨节点组成 PCP 组</td></tr><tr><td>A5</td><td>DP2 / TP4 / PCP4，32 ranks</td><td>多个维度组合后如何找组</td></tr></table>
+<div class="note">这些配置是人为选择的教学例子，不能推导“A2 只能这样切、A3 必须这样切、A5 一定更快”。代际不会改变 DP/TP/PCP 的基本含义。真实方案要看具体产品、可用 HBM、互联、进程枚举、模型精度以及驱动/CANN/推理框架版本。此图没有验证完整模型能否装下。</div>
+<p>只有在本图三个维度独立展开、且忽略其他并行方式时，才使用 <code>总 ranks=D×P×T</code>。真实框架可能复用通信域或引入 EP、PP、DCP，不能机械相乘所有并行参数。</p>
+<h2>8. 为什么 DeepSeek 还要特别看 MLA 和 MoE</h2>
+<p><b>MLA（Multi-head Latent Attention）：</b>DeepSeek-V3 使用压缩的潜在状态降低 KV 缓存需求。因而“TP 切了头，KV 就一定均匀除以 TP 数”并不成立：压缩状态可能需要在某些 TP rank 上复制，具体看实现。沿序列位置切缓存与沿注意力头切计算是不同的事。</p>
+<p><b>MoE（Mixture of Experts）：</b>前馈部分包含专家，路由器为 token 选择专家。每个 token 只激活部分专家，不代表整个服务只需保存这些活跃专家的参数；专家权重仍需放在设备上或由明确的分层存储机制提供。架构背景见 <a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3 技术报告</a>。</p>
+<p><b>EP（专家并行）：</b>把不同专家放到不同 rank，token 需要发送到专家所在位置，再汇集结果。因此 DP、TP、PCP 的三张教学图不足以描述一个完整 DeepSeek 服务的所有通信。专家负载是否均衡也会影响性能。</p>
+<h2>9. 容易混淆的概念</h2>
+<table><tr><th>概念</th><th>和 PCP 的区别</th></tr><tr><td>PP 流水并行</td><td>按模型层划分，例如前几层在一组设备、后几层在另一组；PCP 主要按上下文位置划分。</td></tr><tr><td>DCP</td><td>面向 decode 的上下文并行。某些框架复用 TP 域，不能看到 DCP=2 就再把设备数乘2。</td></tr><tr><td>PD 分离</td><td>把 prefill 和 decode 放在不同服务资源池，涉及缓存交接；不是同一 prefill 内的序列分片。</td></tr><tr><td>Chunked prefill</td><td>把长提示词分段调度处理；分段不自动意味着多个设备并行处理，可与其他并行方式组合。</td></tr><tr><td>Sequence Parallel</td><td>不同框架的术语可能指部分算子的序列维分片等不同范围，不可只凭“序列”二字就等同于本页 PCP。</td></tr></table>
+<h2>10. 性能与容量该怎么想</h2>
+<p>单设备内存粗略分为：<code>本地权重 + 持久 KV + 激活 + 临时通信/算子 buffer + 运行时开销</code>。一种切分减少其中某项，不保证其他项一起减少。容量评估必须考虑峰值，而非只看最后保留下来的缓存。</p>
+<p>评价推理时常看：<b>TTFT</b>（首 token 延迟，可能含排队和 prefill）、<b>TPOT</b>（输出 token 间隔）、<b>吞吐</b>（单位时间处理量）。增加 DP 主要改变并发承载；TP/PCP 可能改变单请求计算和通信的平衡。最终效果需要在实际输入长度、并发和软件版本下测量。</p>
+<h2>11. 学习安排与自测</h2>
+<ol><li><b>第一轮，15 分钟：</b>读第1～3节，操作 DP；能用自己的话区分请求与 token。</li><li><b>第二轮，20 分钟：</b>手算 [17,26] 的两种切法，操作 TP；能说清拼接与求和的差别。</li><li><b>第三轮，20 分钟：</b>操作 PCP 两种布局；算出 rank0 的34和连续分块的10。</li><li><b>第四轮，15 分钟：</b>加载 A3/A5，根据坐标规则预测通信组，再用页面验证。</li><li><b>后续：</b>再看 MLA、MoE、EP 与真实部署配置，遇到陌生参数先查所用版本的官方文档。</li></ol>
+<table><tr><th>自测题</th><th>答案</th></tr><tr><td>8个用户分4个副本，属于什么？</td><td>DP；动画按轮询分配。</td></tr><tr><td>同一个矩阵由4个 rank 分工，属于什么？</td><td>TP。</td></tr><tr><td>一条长输入的位置由4个 rank 分工，属于什么？</td><td>本页语境下是 PCP。</td></tr><tr><td>位置15有几个因果可见位置？</td><td>16个，包括位置15自身。</td></tr><tr><td>为何 token 数一样，计算量不一样？</td><td>后面的位置通常需要读取更多历史位置。</td></tr><tr><td>A5 示例 rank0 的 PCP 组？</td><td>[0,4,8,12]，固定 d0、t0，改变 p。</td></tr><tr><td>PCP4 是否证明内存或耗时除以4？</td><td>否。权重、临时 KV、通信及其他开销需分别分析。</td></tr><tr><td>A2/A3/A5 标签是否规定固定切分？</td><td>否，页面仅演示逻辑配置。</td></tr></table>
+<p class="meta">资料边界：本文以当前演示、基础数学推导和文中链接的公开资料编写；公开文档也可能更新，部署请对照实际版本。</p>
+<p style="padding:20px"><a href="../">返回教程首页</a></p></main></html>
